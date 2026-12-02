@@ -111,16 +111,34 @@ export async function withFlow(run: (context: FlowContext) => Promise<void>) {
       api!.check();
       return api!.output().match(/API listening at (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
     });
-    const post = (path: string, body: object, cookie?: string, submissionId?: string) => fetch(baseUrl + path, {
+    const checkedLocations=new Map<string,{proof:string;candidates:{id:string}[]}>();
+    const post = async (path: string, body: object, cookie?: string, submissionId?: string):Promise<Response> => {
+      let data=body;
+      if(path==='/api/service-requests'){
+        const requestBody=body as Record<string,unknown>;
+        if(!Object.hasOwn(requestBody,'locationProof')){
+          const fields=Object.fromEntries(['serviceAddress','addressDoor','addressBuilding','addressStreet','addressAreaCity','addressPinCode'].map(key=>[key,requestBody[key]]));
+          const key=JSON.stringify([cookie,fields]);let checked=checkedLocations.get(key);
+          if(!checked){
+            const response=await post('/api/service-location',fields,cookie);
+            if(!response.ok)return response;
+            checked=await response.json() as {proof:string;candidates:{id:string}[]};checkedLocations.set(key,checked);
+          }
+          data={...body,locationProof:checked.proof,selectedCandidateId:checked.candidates[0].id,locationConfirmed:true};
+        }
+      }
+      return fetch(baseUrl + path, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...(cookie ? { cookie } : {}),
         ...(submissionId ? { 'Idempotency-Key': submissionId } : {}),
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(path === '/api/service-requests'
+        ? { pinLocation: { latitude: 12.97, longitude: 77.6 }, locationChoice: 'address', ...data }
+        : data),
       signal: AbortSignal.timeout(5_000),
-    });
+    });};
     const registration = await post('/api/auth/register', {
       email: 'provider-flow@example.test', password: 'provider-flow-test-password',
     });

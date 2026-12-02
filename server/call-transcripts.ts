@@ -3,6 +3,7 @@ import { json, type Express, type RequestHandler } from 'express';
 import type { Pool } from 'pg';
 import { resolveCallLanguage } from './call-context-language.js';
 import { claimTestCall, testCallContext, testCallSettings } from './test-calls.js';
+import { registerTelemetryRoutes } from './diagnostics/telemetry-routes';
 
 export function registerCallTranscriptRoute(app: Express, pool: Pool) {
   const authenticate: RequestHandler = (request, response, next) => {
@@ -15,6 +16,7 @@ export function registerCallTranscriptRoute(app: Express, pool: Pool) {
     }
     next();
   };
+  registerTelemetryRoutes(app, pool, authenticate);
 
   app.post('/api/internal/test-calls/claim', authenticate, json(), async (request, response) => {
     const supplied: unknown = request.body?.callAttemptId;

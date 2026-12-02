@@ -8,7 +8,7 @@
 <body>
   <header class="topbar"><a class="brand" href="/">helpfully <span>/ developer</span></a><span class="divider"></span><span>Evaluations</span><span class="local-badge">Local laptop only</span></header>
   <main>
-    <nav class="eval-navigation" aria-label="Evaluation component"><a href="/" aria-current="page">Transcript</a><a href="/location.html">Location</a></nav>
+    <nav class="eval-navigation" aria-label="Evaluation component"><a href="/" aria-current="page">Transcript</a><a href="/location.html">Location</a><a href="/vendors.html">Vendor selection</a></nav>
     <div class="page-heading"><div><h1>Transcript evaluation</h1><p>Compare extracted fields with your reference answers. Summary is evaluated separately.</p></div><span class="pill">Four-field evaluation</span></div>
     <div id="error" class="alert error" role="alert" hidden></div>
     <div id="notice" class="alert" role="status" hidden></div>
@@ -36,7 +36,7 @@
                 <label class="upload"><strong>Conversation file</strong><span class="muted small">JSON or JSONL with id, transcript, calledAt and timezone.</span><input type="file" id="conversation-file" accept=".json,.jsonl,application/json"></label>
                 <label class="upload"><strong>Expected-label file</strong><span class="muted small">Matching id and expected answers for all four fields.</span><input type="file" id="label-file" accept=".json,.jsonl,application/json"></label>
               </div>
-              <p class="hint">Maximum 100 cases. Disputed fields are excluded. The earlier 12 unlabeled conversations cannot be scored yet.</p>
+              <p class="hint">Maximum 100 cases. The saved dataset contains 38 conversations. Disputed fields are excluded.</p>
               <details class="help"><summary>File format examples</summary><p>Use a JSON array or one object per JSONL line. Existing answer files with a cases array are also accepted.</p><h4>Conversation</h4><pre>[{"id":"call-1","calledAt":"2026-11-26T10:00:00+05:30","timezone":"Asia/Kolkata","transcript":"Agent: When and how much?\nYou: Tomorrow evening, 500 to visit."}]</pre><h4>Expected labels</h4><pre>[{"id":"call-1","expected":{"visit_fee":500,"visit_date":"2026-11-27","visit_time":null,"enough_info":"yes"}}]</pre></details>
             </div>
           </fieldset>

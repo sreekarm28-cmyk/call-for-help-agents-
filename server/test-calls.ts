@@ -3,7 +3,7 @@ import { parse } from 'dotenv';
 import type { Pool } from 'pg';
 import { resolveCallLanguage } from './call-context-language.js';
 import { fetchPlaceDisplay } from './providers/place-display.js';
-import { canCallProvider } from './call-limits.js';
+import { canCallProvider, canContactRequestProvider } from './call-limits.js';
 
 export async function testCallSettings() {
   if (process.env.TEST_CALLS_ENABLED !== 'true') return null;
@@ -68,13 +68,15 @@ export async function claimTestCall(pool: Pool, attemptId: string | null = null)
     await client.query(
       `UPDATE call_attempts c SET status = 'cancelled', ended_at = clock_timestamp()
        FROM service_requests r WHERE c.request_id = r.id AND c.status = 'queued'
-         AND NOT ${canCallProvider('c.google_place_id')}`,
+         AND (NOT ${canCallProvider('c.google_place_id')} OR
+           (c.confirmation_booking_id IS NULL AND NOT ${canContactRequestProvider('c.google_place_id')}))`,
     );
     const { rows: [call] } = await client.query(
       `WITH next AS (
          SELECT c.id FROM call_attempts c JOIN service_requests r ON r.id = c.request_id
          WHERE c.status = 'queued' AND c.available_at <= clock_timestamp()
            AND ${canCallProvider('c.google_place_id')}
+           AND (c.confirmation_booking_id IS NOT NULL OR ${canContactRequestProvider('c.google_place_id')})
            AND ($1::bigint IS NULL OR c.id = $1)
            AND NOT EXISTS (SELECT 1 FROM call_attempts WHERE status = 'calling')
            AND ((c.confirmation_booking_id IS NULL AND r.collect_offers

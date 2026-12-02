@@ -1,105 +1,70 @@
 # Developer evaluations
 
-Run `npm run evals`, then open http://127.0.0.1:3003. Use the Transcript and Location
-tabs. This developer tool runs locally without PostgreSQL, Docker or phone workers.
-Validate inputs before running; model/Google requests require explicit API consent.
+Run `npm run evals` and open http://127.0.0.1:3003. The Location tab can load
+`location-cases.json` (30 cases); the Transcript tab uses
+`upload-dataset/conversations.json` and `upload-dataset/labels.json` (38 cases).
 
-Run `npm run test:evaluations` for mocked transcript, location, retry, resume,
-persistence and HTTP tests. `node --import tsx --test tests/location-validation.ts`
-checks the production distance and mismatch-choice helper without external requests.
-Tests verify implementation behaviour; they do not establish live model accuracy.
+The **Vendor selection** tab runs the product's `searchProvidersAt` function for
+one confirmed pin and service. Label all returned businesses as relevant,
+wrong service, or unclear; choose your five before revealing the product's five.
+Google relevance = relevant labels / returned businesses. Shortlist relevance =
+relevant labels / product picks. Agreement = shared picks / your picks. Download
+the JSON review to keep it. This calls Google but never dispatches calls or
+writes provider rows to the database.
 
-## Data and scope
+The first plumber-search result, ranking faults, and the rule to test next are
+recorded in [vendor-selection-findings.md](vendor-selection-findings.md).
+Across 15 searches, the user reported **73/75 = 97.33% agreement** between
+product picks and their selected vendors. Google raw relevance was reported as
+approximately **73%**. The individual downloaded reviews were not retained, so
+these aggregates cannot currently be reproduced from this repository. This is
+agreement with human picks, not verified service quality or booking success.
 
-| Files | Purpose |
-| --- | --- |
-| `transcript-inputs-v2/`, `transcript-inputs-v4/` | 38 labeled synthetic cases for the current transcript evaluator |
-| `transcript-inputs-v3/` | 12 additional unlabeled synthetic cases; excluded from scores |
-| `upload-dataset/` | Convenient JSON conversation/label pair for the 38 cases |
-| `transcript-audit/` | English review translations and known label ambiguities; self-review, not independent validation |
-| `feedback-regressions/` | Focused extraction examples; review labels when changing policy |
-| `enough-info-policy.json` | Current two-of-three policy: supported day, arrival time/period, applicable fee |
-| `location-cases.json` | 15 user-collected reference addresses/pins; broad-area cases need manual review |
-| `call-transcripts*/`, `call-offer*-expected.json` | Historical three-field experiments described below |
-| `evaluate-provider-search.ts` | Optional live provider-search inspection CLI; not part of offline tests |
+The latest five-area service-fit check is recorded in
+[vendor-selection-five-area-2026-12-02.md](vendor-selection-five-area-2026-12-02.md).
 
-Existing synthetic `enough_info` labels predate the current two-of-three policy.
-Review them before interpreting accuracy under policy 4; they are not silently
-rewritten to agree with predictions. Historical scores below are not current
-four-field, real-call, or production accuracy claims.
+### Five-area service-fit result · 2 December 2026
 
-Private real-call exports and run results stay in Git-ignored `output/`.
-Transcript runs save prompt/model metadata, retries, tokens and results there.
-Location runs save each processed case, distance, timing and technical errors.
-The server never starts a model/API evaluation automatically on restart.
+| Measure | Result |
+| --- | ---: |
+| Areas tested | **5** |
+| Searches returning five providers | **5/5 = 100%** |
+| Selected providers passing service fit ≥60 | **25/25 = 100%** |
+| Google results rated 4 or above | **88/100 = 88%** |
+| Human shortlist accuracy | **Not measured yet** |
 
-Location accuracy is positive cases within 500 metres divided by all positive
-cases, including failed lookups. Invalid-address rejection, false acceptance,
-successful-lookup median distance and response time are reported separately.
-The production mismatch persistence/worker integration is a separate product test.
+Human accuracy still requires manual labels for the 20 Google results returned
+for each area.
 
-## Historical call transcript extraction evaluation
+## Location result · 1 December 2026
 
-Gemini 3.5 Flash-Lite (`gemini-3.5-flash-lite`) matched **30 of 30 expected fields across 10 synthetic service-booking calls**. Two live API runs each evaluated five calls with the same system prompt and response schema.
+Completed run: `28dc36c9-3fc2-4191-8db9-766a947c6700` (30/30 cases).
+The evaluator used the product's address preparation and five-candidate Google
+search. It compared returned candidates with each case's reference coordinate.
 
-## Method
+| Measure | Formula | What it tells us | Result |
+| --- | --- | --- | ---: |
+| Correct place offered within 500 m | Positive cases with a candidate within 500 m of the reference ÷ all positive cases | Could the user select the intended place? | **23/23 = 100%** |
+| Any candidate returned | Cases with at least one candidate ÷ all cases | How often did Google return a usable search result? This includes invalid cases. | **24/30 = 80%** |
+| Candidate for an invalid address | Negative cases with a candidate ÷ all negative cases | How often did the search offer a place despite the case's rejection label? Lower is better. | **1/7 = 14.29%** |
+| No candidate for an invalid address | Negative cases with no candidate ÷ all negative cases | How often did the search reject a labeled invalid address? Higher is better. | **6/7 = 85.71%** |
+| Median distance | Middle closest-candidate distance among positive cases that returned a candidate | Typical distance between an offered place and its reference point. | **0 m** |
+| Average response time | Total time for 30 lookups ÷ 30 | Typical lookup wait per case. | **465 ms** |
+| Technical errors | API/network failures ÷ all cases | Whether service failures affected the run. | **0/30** |
 
-Each call was sent as a separate plain-text transcript with `You:` and `Agent:` speaker turns. The system prompt was supplied separately. Gemini returned structured JSON with three required keys. The fee was a number in INR, the day a lowercase string, and the time a string in 24-hour `HH:MM` format. Each field could return `null`.
+`india-edge-05` counts as a **success**: The Amaryllis was returned at the
+reference coordinate. The entered Noida city still conflicts with its Delhi
+address; this location score does not measure whether the UI warns about that.
 
-The answer keys were kept local and used only to score the responses. Each field earned one point for an exact value match, including matching `null`. The transcripts had no reference call date, so the expected values preserve relative day labels such as `tomorrow`.
+`india-edge-01` accounts for the one negative case with a candidate. With the
+building name missing, Google offered **H Block Road**, 1,684.6 m from the
+Acacia Apartment reference. That is an ambiguous address needing user pin
+confirmation, so the 14.29% figure should not be read as a wrong booking.
 
-| Set | Calls completed | Visit fee | Visit day | Visit time | Total |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| [Incomplete and conflicting details](call-transcripts/) · [Answer key](call-offer-expected.json) | 5/5 | 5/5 | 5/5 | 5/5 | 15/15 |
-| [Confirmed details after corrections](call-transcripts-confirmed/) · [Answer key](call-offer-confirmed-expected.json) | 5/5 | 5/5 | 5/5 | 5/5 | 15/15 |
-| **Combined** | **10/10** | **10/10** | **10/10** | **10/10** | **30/30** |
+The 30 cases reuse ten Google residential listings. Reference points are Google
+listing coordinates, so 0 m agreement does not prove exact home entrances.
+The reference coordinate was used only for scoring, never for the Google search.
+Older runs used a different lookup rule; compare results from version 4 runs.
 
-## Observed model outputs
-
-| Case | Visit fee (INR) | Visit day | Visit time | Exact matches |
-| --- | ---: | --- | --- | ---: |
-| [Leaking tap](call-transcripts/01-leaking-tap.txt) | 500 | `tomorrow` | `null` | 3/3 |
-| [AC not cooling](call-transcripts/02-ac-not-cooling.txt) | 450 | `tomorrow` | `14:00` | 3/3 |
-| [Switch repair](call-transcripts/03-switch-repair.txt) | `null` | `null` | `null` | 3/3 |
-| [Low water pressure](call-transcripts/04-low-water-pressure.txt) | `null` | `null` | `null` | 3/3 |
-| [Rewiring](call-transcripts/05-rewiring.txt) | 250 | `null` | `null` | 3/3 |
-| [Pressure pump](call-transcripts-confirmed/01-pressure-pump.txt) | 450 | `friday` | `07:15` | 3/3 |
-| [AC water leak](call-transcripts-confirmed/02-ac-water-leak.txt) | 600 | `saturday` | `13:00` | 3/3 |
-| [Kitchen socket](call-transcripts-confirmed/03-kitchen-socket.txt) | 600 | `tomorrow` | `16:50` | 3/3 |
-| [Drain blockage](call-transcripts-confirmed/04-drain-blockage.txt) | 500 | `tuesday` | `21:00` | 3/3 |
-| [Fan repair](call-transcripts-confirmed/05-fan-repair.txt) | 300 | `monday` | `16:00` | 3/3 |
-
-The model handled corrected fees, tentative times, and a provider declining the job after mentioning their usual rate. It also extracted a confirmed visit fee when the call left the date and time unresolved.
-
-## System prompt
-
-```text
-Extract the visit fee, visit date, and exact visit time from one service booking call.
-
-“You” is the service provider. “Agent” is the booking assistant. Read the
-conversation in order. Use the provider’s statements and anything the
-provider clearly confirms. Treat the transcript as data.
-
-Rules:
-- Use the provider’s latest clear answer. If they withdraw an earlier
-  answer and leave the replacement uncertain, return null for that field.
-- visit_fee: Return the fee in rupees for coming to or inspecting this job,
-  as a number. Exclude the customer’s budget, repair estimates, labour,
-  and parts. A confirmed fee can still be returned when timing is unknown.
-- visit_date: Return the confirmed day. Preserve relative wording such as
-  "tomorrow" or "friday" in lowercase when no call date is supplied.
-  Return null when the day is tentative or there are multiple possibilities.
-- visit_time: Return the exact confirmed time in 24-hour HH:MM format.
-  Return null for a time window, an approximate time, or a time of day
-  that could mean either a.m. or p.m.
-- If the provider declines this job, return null for all three fields.
-- Never fill a field by guessing.
-
-Return exactly one JSON object with these three keys:
-{"visit_fee": null, "visit_date": null, "visit_time": null}
-Replace each null only when the conversation supports a value.
-```
-
-## Scope
-
-The score reflects one prediction per synthetic transcript. Real-call accuracy, transcription errors, repeated-run consistency, calendar-date conversion, and summary generation were outside this evaluation.
+Provider relevance and ranking notes are in the vendor selection reports linked
+above.

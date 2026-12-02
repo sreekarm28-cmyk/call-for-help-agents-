@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { UserProfile } from '../types/user';
 import { ProviderShortlist } from '../provider-shortlist';
 import { ProviderOffers } from '../provider-offers';
+import { useServiceLocation, type AddressFields } from './use-service-location';
+import { ServiceLocationReview } from './service-location-review';
 
 const services = [
   { name: 'Plumber', icon: '↳' },
@@ -34,10 +36,11 @@ export function ServiceBookingForm({
 }) {
   const savedAddress = savedDetails.serviceAddress ?? '';
   const savedAddressLines = savedAddress.split('\n');
-  const hasDoorAddress = savedAddressLines.length === 4 && /^[1-9]\d{5}$/.test(savedAddressLines[3]);
+  const hasBuildingAddress = savedAddressLines.length === 5 && /^[1-9]\d{5}$/.test(savedAddressLines[4]);
+  const hasDoorAddress = hasBuildingAddress || savedAddressLines.length === 4 && /^[1-9]\d{5}$/.test(savedAddressLines[3]);
   const hasStructuredAddress = savedAddressLines.length === 3 && /^[1-9]\d{5}$/.test(savedAddressLines[2]);
-  const savedAreaCity = hasDoorAddress ? savedAddressLines[2] : hasStructuredAddress ? savedAddressLines[1] : '';
-  const savedPinCode = hasDoorAddress ? savedAddressLines[3] : hasStructuredAddress ? savedAddressLines[2] : '';
+  const savedAreaCity = hasBuildingAddress ? savedAddressLines[3] : hasDoorAddress ? savedAddressLines[2] : hasStructuredAddress ? savedAddressLines[1] : '';
+  const savedPinCode = hasBuildingAddress ? savedAddressLines[4] : hasDoorAddress ? savedAddressLines[3] : hasStructuredAddress ? savedAddressLines[2] : '';
   const [service, setService] = useState('Plumber');
   const [bookingMode, setBookingMode] = useState('approval');
   const [description, setDescription] = useState('');
@@ -47,14 +50,21 @@ export function ServiceBookingForm({
   const [searchMessage, setSearchMessage] = useState('');
   const [submitError, setSubmitError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const [shortlistedRequestId, setShortlistedRequestId] = useState<number | null>(null);
   const [editedDetails, setEditedDetails] = useState<Record<string, string>>({});
   const savedFields: Record<string, string> = {
     name: savedDetails.contactName ?? '', phone: savedDetails.contactPhone ?? '',
     addressDoor: hasDoorAddress ? savedAddressLines[0] : '',
-    addressStreet: hasDoorAddress ? savedAddressLines[1] : '',
+    addressBuilding: hasBuildingAddress ? savedAddressLines[1] : '',
+    addressStreet: hasBuildingAddress ? savedAddressLines[2] : hasDoorAddress ? savedAddressLines[1] : '',
     addressAreaCity: savedAreaCity, addressPinCode: savedPinCode,
   };
+  const [addressFields,setAddressFields]=useState<AddressFields>(()=>({
+    addressDoor:savedFields.addressDoor,addressBuilding:savedFields.addressBuilding,addressStreet:savedFields.addressStreet,
+    addressAreaCity:savedFields.addressAreaCity,addressPinCode:savedFields.addressPinCode,
+  }));
+  const locationReview=useServiceLocation(addressFields);
   const showRememberDetails = !hasDoorAddress || !savedFields.name || !savedFields.phone
     || Object.entries(editedDetails).some(([name, value]) => value.trim() !== savedFields[name]?.trim());
   const submissionInFlight = useRef(false);
@@ -112,26 +122,37 @@ export function ServiceBookingForm({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    await saveRequest(event.currentTarget);
+  }
+
+  async function saveRequest(form: HTMLFormElement) {
     if (submissionInFlight.current) return;
-    const fields = event.currentTarget.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+    const fields = form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
       'input, select, textarea',
     );
     for (const field of fields) {
       if (!field.reportValidity()) return;
     }
-    const formData = new FormData(event.currentTarget);
+    if (!locationReview.canSubmit) { setSubmitError('Check the address matches and select your service location before submitting.'); return; }
+    const formData = new FormData(form);
     const budget = String(formData.get('budget') ?? '').trim();
 
-    const body = JSON.stringify({
+    const payload = {
       serviceType: service.toLowerCase(),
       customService: service === 'Other' ? formData.get('customService') : null,
       description: formData.get('description'),
       contactName: formData.get('name'),
       contactPhone: formData.get('phone'),
       addressDoor: formData.get('addressDoor'),
+      addressBuilding: formData.get('addressBuilding'),
       addressStreet: formData.get('addressStreet'),
       addressAreaCity: formData.get('addressAreaCity'),
       addressPinCode: formData.get('addressPinCode'),
+      pinLocation:locationReview.pin,
+      locationChoice:locationReview.choice,
+      locationProof:locationReview.proof,
+      selectedCandidateId:locationReview.selectedId,
+      locationConfirmed:true,
       preferredDate: formData.get('date'),
       preferredTimeWindow: formData.get('time'),
       maxVisitFee: budget ? Number(budget) : null,
@@ -140,9 +161,11 @@ export function ServiceBookingForm({
       shareAddress: formData.has('shareAddress'),
       bookingPermission: bookingMode,
       rememberDetails: formData.has('rememberDetails'),
-    });
-    if (pendingSubmission.current?.body !== body) {
-      pendingSubmission.current = { body, id: crypto.randomUUID() };
+    };
+    const body=JSON.stringify(payload);
+    const fingerprint=JSON.stringify({...payload,locationProof:undefined,selectedCandidateId:undefined});
+    if (pendingSubmission.current?.body !== fingerprint) {
+      pendingSubmission.current = { body:fingerprint, id: crypto.randomUUID() };
     }
     submissionInFlight.current = true;
     setIsSaving(true);
@@ -156,7 +179,8 @@ export function ServiceBookingForm({
         body,
       });
 
-      const result = await response.json() as { requestId?: number; error?: string };
+      const result = await response.json() as { requestId?: number; error?: string; errorCode?:string };
+      if(result.errorCode==='location_confirmation_required')locationReview.retry();
 
       if (!response.ok || result.requestId === undefined) {
         throw new Error(result.error ?? 'Could not save your request.');
@@ -196,16 +220,17 @@ export function ServiceBookingForm({
           aria-labelledby={embedded ? undefined : 'form-title'}>
           {!embedded && <h1 id="form-title" className="request-title">New service request</h1>}
 
-          <form noValidate onSubmit={handleSubmit} onChange={(event) => {
+          <form ref={formRef} noValidate onSubmit={handleSubmit} onChange={(event) => {
             setRequestId(null);
             setSubmitError('');
             const field = event.target;
             if (field instanceof HTMLInputElement && Object.hasOwn(savedFields, field.name)) {
               setEditedDetails((previous) => ({ ...previous, [field.name]: field.value }));
+              if(Object.hasOwn(addressFields,field.name))setAddressFields(previous=>({...previous,[field.name]:field.value}));
             }
           }}>
             <div className="workspace-form">
-            <fieldset>
+            <fieldset disabled={isSaving}>
             <legend>Service and visit</legend>
             <label>Service
               <select name="service" value={service} onChange={(event) => {
@@ -265,7 +290,7 @@ export function ServiceBookingForm({
               </label>
             </div>
             </fieldset>
-            <fieldset>
+            <fieldset disabled={isSaving}>
             <legend>Contact and address</legend>
             {!showRememberDetails && <p className="workspace-muted">Using your saved details</p>}
             <div className="workspace-fields">
@@ -276,13 +301,17 @@ export function ServiceBookingForm({
             {savedAddress && !hasDoorAddress && (
               <p className="field-hint">Previously saved address: {savedAddress}</p>
             )}
-            <label className="field">Door or flat and building
-              <input name="addressDoor" placeholder="Flat 302, Lakshmi Apartments"
+            <div className="workspace-fields"><label className="field">Door or flat number
+              <input name="addressDoor" placeholder="Flat 302"
                 defaultValue={hasDoorAddress ? savedAddressLines[0] : ''} required maxLength={150} />
             </label>
+            <label className="field">Building or apartment name
+              <input name="addressBuilding" placeholder="Lakshmi Apartments (if applicable)"
+                defaultValue={savedFields.addressBuilding} maxLength={150} />
+            </label></div>
             <label className="field">Street or road
               <input name="addressStreet" placeholder="5th Main Road"
-                defaultValue={hasDoorAddress ? savedAddressLines[1] : ''} required maxLength={200} />
+                defaultValue={savedFields.addressStreet} required maxLength={200} />
             </label>
             <div className="address-grid">
               <label className="field">Area, city, and state if known
@@ -313,11 +342,14 @@ export function ServiceBookingForm({
               </div>
             </fieldset>
             </fieldset>
+            <fieldset disabled={isSaving} className="workspace-location-column"><legend>Service location</legend>
+            <ServiceLocationReview review={locationReview} disabled={isSaving} onEdit={()=>{locationReview.clearSelection();formRef.current?.querySelector<HTMLInputElement>('[name="addressStreet"]')?.focus();setSubmitError('Update the address or select a matching result before submitting.');}} />
+            </fieldset>
             </div>
             <div className="form-footer">
               <div className="request-actions">
-              <button className="submit-button workspace-primary" type="submit" disabled={isSaving}>
-                {isSaving ? 'Saving…' : 'Submit request'} <span aria-hidden="true">→</span>
+              <button className="submit-button workspace-primary" type="submit" disabled={isSaving || !locationReview.canSubmit}>
+                {isSaving ? 'Saving…' : 'Confirm location & submit'} <span aria-hidden="true">→</span>
               </button>
               </div>
             </div>
@@ -332,6 +364,7 @@ export function ServiceBookingForm({
           </form>
         </section>
       </div>
+
     </div>
   );
 }

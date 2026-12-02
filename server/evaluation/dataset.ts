@@ -94,37 +94,14 @@ export function validateDataset(inputs: unknown, labels: unknown): EvaluationCas
 
 export const savedDatasets = [
   { id: 'synthetic', name: '38 labeled synthetic conversations' },
-  { id: 'latest', name: 'Latest 18 labeled synthetic conversations' },
-  { id: 'real', name: '10 saved real calls (private local files)' },
 ] as const;
 
 export async function loadSavedDataset(id: string) {
-  if (id === 'real') {
-    try {
-      const manifest = JSON.parse(await readFile(root + 'output/evaluation/real-transcripts/manifest.json', 'utf8'));
-      const labels = JSON.parse(await readFile(root + 'output/evaluation/real-transcripts/expected-labels.json', 'utf8'));
-      return validateDataset(manifest.cases.map((c: { callAttemptId: string; transcript: string; calledAt: string }) => ({
-        id: 'real-call-' + c.callAttemptId, transcript: c.transcript, calledAt: c.calledAt, timezone: 'Asia/Kolkata',
-      })), labels);
-    } catch (error) { if (error instanceof DatasetError) throw error; throw new DatasetError('The private real-call export is not available on this laptop.'); }
-  }
-  if (id !== 'synthetic' && id !== 'latest') throw new DatasetError('Unknown saved dataset.');
-  const versions = id === 'synthetic' ? [2, 4] : [4];
-  const result: EvaluationCase[] = [];
-  for (const version of versions) {
-    const dir = `${root}evaluation/transcript-inputs-v${version}/`;
-    const manifest = JSON.parse(await readFile(dir + 'manifest.json', 'utf8'));
-    const labels = JSON.parse(await readFile(dir + 'expected-labels.json', 'utf8'));
-    const inputs = [];
-    for (const entry of manifest.cases) {
-      // File names come only from repository manifests, never from upload paths.
-      if (!/^synthetic\/[a-z0-9-]+\.txt$/.test(entry.transcriptFile)) throw new DatasetError('Invalid saved transcript path.');
-      inputs.push({ id: entry.id, transcript: await readFile(dir + entry.transcriptFile, 'utf8'), calledAt: entry.calledAt,
-        timezone: entry.timezone, language: entry.language });
-    }
-    result.push(...validateDataset(inputs, labels));
-  }
-  return result;
+  if (id !== 'synthetic') throw new DatasetError('Unknown saved dataset.');
+  const directory = root + 'evaluation/upload-dataset/';
+  const inputs = JSON.parse(await readFile(directory + 'conversations.json', 'utf8'));
+  const labels = JSON.parse(await readFile(directory + 'labels.json', 'utf8'));
+  return validateDataset(inputs, labels);
 }
 
 export async function datasetFromRequest(body: unknown) {

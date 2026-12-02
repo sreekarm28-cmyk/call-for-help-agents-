@@ -6,6 +6,7 @@ export type ProviderCandidate = {
   rating?: number | null;
   ratingCount?: number | null;
   distanceMeters?: number | null;
+  serviceFitScore?: number;
 };
 
 const shortlistLimit = 5;
@@ -34,6 +35,15 @@ function ratingScore({ rating, ratingCount }: ProviderCandidate) {
   return priorRating + (rating - priorRating) * (ratingCount / (ratingCount + priorRatingCount));
 }
 
+export function providerRankingScore(provider: ProviderCandidate) {
+  const adjustedRating = ratingScore(provider);
+  const ratingQuality = Math.max(0, Math.min(1, (adjustedRating - 3) / 2));
+  const distanceQuality = Math.max(0, Math.min(1, 1 - (provider.distanceMeters ?? 10_000) / 10_000));
+  const reviewAndDistance = 100 * (0.85 * ratingQuality + 0.15 * distanceQuality);
+  const serviceFit = provider.serviceFitScore ?? (provider.serviceMatch === 'match' ? 80 : 0);
+  return 0.4 * serviceFit + 0.6 * reviewAndDistance;
+}
+
 export function filterProviders<T extends ProviderCandidate>(
   candidates: readonly T[],
   { limit = shortlistLimit, preferredRadiusMeters, priority }: {
@@ -53,23 +63,15 @@ export function filterProviders<T extends ProviderCandidate>(
       provider.businessStatus !== 'CLOSED_PERMANENTLY',
     )
     .map((provider) => ({
-      provider, phone: normalizePhone(provider.phoneNumber), score: ratingScore(provider),
+      provider, phone: normalizePhone(provider.phoneNumber), score: providerRankingScore(provider),
       reviewCount: Number.isInteger(provider.ratingCount) && (provider.ratingCount ?? 0) > 0
         ? provider.ratingCount! : 0,
       priority: priority?.(provider) ?? 0,
     }))
     .filter(({ phone }) => phone !== '')
     .sort((a, b) => {
-      if (a.provider.serviceMatch !== b.provider.serviceMatch) {
-        return a.provider.serviceMatch === 'match' ? -1 : 1;
-      }
       if (a.priority !== b.priority) return a.priority - b.priority;
-      if (preferredRadiusMeters !== undefined) {
-        const aIsNearby = (a.provider.distanceMeters ?? Infinity) <= preferredRadiusMeters;
-        const bIsNearby = (b.provider.distanceMeters ?? Infinity) <= preferredRadiusMeters;
-        if (aIsNearby !== bIsNearby) return aIsNearby ? -1 : 1;
-      }
-      return b.reviewCount - a.reviewCount || b.score - a.score ||
+      return b.score - a.score || b.reviewCount - a.reviewCount ||
         (a.provider.distanceMeters ?? Infinity) - (b.provider.distanceMeters ?? Infinity);
     });
 

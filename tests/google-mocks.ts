@@ -77,7 +77,7 @@ function installGoogleMocks() {
       });
     }
     const body = JSON.parse(String(init?.body));
-    if (url.pathname === '/v1/places:searchText' && body.pageSize === 2) {
+    if (url.pathname === '/v1/places:searchText' && [2,5].includes(body.pageSize)) {
       if (process.argv.some((arg) => arg.endsWith('worker.ts'))) {
         assert.equal(body.textQuery, 'Legacy test address', 'The worker must reuse verified coordinates for new requests.');
       }
@@ -88,7 +88,8 @@ function installGoogleMocks() {
           { types: ['street_address'], location: { latitude: 13, longitude: 77.6 } },
         ] });
       }
-      if (['Test street, Bengaluru 560038, India', 'Test street, Bengaluru 560039, India'].includes(body.textQuery)) {
+      if (['Test street, Bengaluru 560038, India', 'Test street, Bengaluru 560039, India',
+        'Test Building, Test street, Bengaluru 560038, India', 'Test Building, Test street, Bengaluru 560039, India'].includes(body.textQuery)) {
         return Response.json({ places: [{
           formattedAddress: 'Test street, Bengaluru 560038',
           types: ['route'],

@@ -7,9 +7,11 @@ import { RunStore, datasetHash, type EvaluationRun } from './store.js';
 import { scoreRun } from './scoring.js';
 import { executeRun, remainingCases } from './runner.js';
 import { registerLocationEvaluation } from './location.js';
-import type { Coordinates } from '../providers/coordinates.js';
+import { registerVendorEvaluation } from './vendors.js';
+import { searchProvidersAt } from '../providers/search-providers.js';
+import type { AddressCandidate } from '../providers/geocode-address.js';
 
-export async function createEvaluationApp(options: { directory?: string; evaluator?: EvaluateCase; requestIntervalMs?:number; retryWait?:(ms:number)=>Promise<void>; locationDirectory?:string; locate?:(address:string)=>Promise<Coordinates> } = {}) {
+export async function createEvaluationApp(options: { directory?: string; evaluator?: EvaluateCase; requestIntervalMs?:number; retryWait?:(ms:number)=>Promise<void>; locationDirectory?:string; locate?:(address:string)=>Promise<AddressCandidate[]>; searchVendors?:typeof searchProvidersAt } = {}) {
   const store = new RunStore(options.directory ?? fileURLToPath(new URL('../../output/evaluation-runs/',import.meta.url)));
   await store.initialize();
   const evaluator = options.evaluator ?? evaluateCase;
@@ -22,7 +24,7 @@ export async function createEvaluationApp(options: { directory?: string; evaluat
   app.disable('x-powered-by');
   app.use((req,res,next)=>{
     res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
-      'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src https://maps.google.com https://www.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
       'Referrer-Policy':'no-referrer'});
     const port = req.socket.localPort;
     const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
@@ -101,6 +103,7 @@ export async function createEvaluationApp(options: { directory?: string; evaluat
     res.status(202).json(view(run));launch(run,context);
   });
   const locationEvaluation = await registerLocationEvaluation(app, {directory:options.locationDirectory ?? (options.directory ? options.directory+'/location' : undefined),locate:options.locate});
+  registerVendorEvaluation(app, options.searchVendors ?? searchProvidersAt);
   app.use(express.static(fileURLToPath(new URL('./public/',import.meta.url)),{etag:false,lastModified:false}));
   app.use((error: unknown,_req: express.Request,res: express.Response,_next: express.NextFunction)=>{
     if (error instanceof DatasetError) return res.status(400).json({error:error.message});

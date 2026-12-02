@@ -51,7 +51,7 @@ export async function listOffers(pool: Pool, requestId: string, includeDetails: 
        LEFT JOIN bookings b ON b.offer_id = o.id
        WHERE c.request_id = $1 AND c.confirmation_booking_id IS NULL
          AND ${latestProviderCall}
-         AND (e.call_attempt_id IS NOT NULL OR o.id IS NOT NULL OR c.status IN ('calling', 'failed', 'no_answer', 'declined')
+         AND (e.call_attempt_id IS NOT NULL OR o.id IS NOT NULL OR c.status IN ('calling', 'failed', 'no_answer', 'declined', 'rejected')
            OR (c.status = 'queued' AND EXISTS (SELECT 1 FROM call_attempts previous
              WHERE previous.request_id = c.request_id AND previous.google_place_id = c.google_place_id
                AND previous.id < c.id AND previous.confirmation_booking_id IS NULL)))

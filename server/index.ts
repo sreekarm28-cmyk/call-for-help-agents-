@@ -18,8 +18,9 @@ setInterval(() => {
 }, 3_600_000).unref();
 const app = createApp(pool);
 const port = Number(process.env.API_PORT ?? 3001);
+const host = process.env.API_HOST ?? '127.0.0.1';
 
-const server = app.listen(port, '127.0.0.1', () => {
+const server = app.listen(port, host, () => {
   const address = server.address();
   if (address && typeof address !== 'string') {
     console.log(`API listening at http://127.0.0.1:${address.port}`);

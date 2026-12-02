@@ -8,6 +8,8 @@ import { observe } from '../observability.js';
 import { shutdownTracing } from '../instrumentation.js';
 import type { Coordinates } from '../providers/coordinates.js';
 import { advanceOutreach, queueNextProvider, requestedShortlistDeadline } from './outreach.js';
+import { canContactRequestProvider } from '../call-limits.js';
+import { writeHeartbeat } from '../diagnostics/store';
 
 type Job = { id: string; request_id: string; attempt_count: number };
 type RequestDetails = {
@@ -189,6 +191,7 @@ async function runWorkerCycle() {
           WHERE c.request_id = r.id AND c.status IN ('queued', 'calling'))
         AND EXISTS (SELECT 1 FROM request_providers p
           WHERE p.request_id = r.id AND p.expires_at > CURRENT_TIMESTAMP
+            AND ${canContactRequestProvider('p.google_place_id')}
             AND NOT EXISTS (SELECT 1 FROM call_attempts c WHERE c.request_id = r.id
               AND c.google_place_id = p.google_place_id AND (c.status <> 'cancelled' OR c.started_at IS NOT NULL))))
         OR EXISTS (SELECT 1 FROM bookings b JOIN provider_offers o ON o.id = b.offer_id
@@ -209,6 +212,13 @@ async function runWorkerCycle() {
 }
 
 const extractionWorker = runExtractionWorker(shutdown.signal);
+let workerHealth: 'ready' | 'error' = 'ready';
+const pulse = () => writeHeartbeat(pool,'worker',workerHealth,
+  workerHealth === 'ready' ? 'Search and extraction loop running' : 'Worker cycle failed; retrying')
+  .catch(() => console.error('worker_heartbeat_failed'));
+void pulse();
+const heartbeatTimer = setInterval(() => { void pulse(); },5000);
+heartbeatTimer.unref();
 try {
   console.log('Scheduler worker started. Checking for due jobs every 2 seconds.');
   let consecutiveFailures = 0;
@@ -216,8 +226,10 @@ try {
     try {
       await runWorkerCycle();
       consecutiveFailures = 0;
+      workerHealth = 'ready';
     } catch {
       consecutiveFailures += 1;
+      workerHealth = 'error';
       console.error('scheduler_cycle_failed', { consecutiveFailures });
     }
     const delay = 2_000 * 2 ** Math.min(consecutiveFailures, 4);
@@ -229,6 +241,8 @@ try {
     process.exitCode = 1;
   }
 } finally {
+  clearInterval(heartbeatTimer);
+  await writeHeartbeat(pool,'worker','stopped','Worker shutting down').catch(() => {});
   shutdown.abort();
   await extractionWorker;
   await Promise.all([shutdownTracing(), pool.end()]);

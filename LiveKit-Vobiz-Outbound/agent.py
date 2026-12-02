@@ -27,6 +27,7 @@ from call_language import language_instruction
 from call_backend import failed_dial_status, load_context, save_outcome, test_phone_number
 from call_prompt import booking_instructions
 from call_ending import booking_end_call_tool
+from call_diagnostics import call_event
 
 load_dotenv(Path(__file__).resolve().parent / ".env.local")
 
@@ -86,10 +87,15 @@ async def entrypoint(ctx: JobContext) -> None:
         try:
             context = await asyncio.to_thread(load_context, settings, str(attempt_id))
         except Exception:
+            await asyncio.to_thread(call_event, settings, attempt_id, "failure",
+                                    "Could not load backend call context", code="backend_context",
+                                    room=ctx.room.name, jobId=ctx.job.id)
             await asyncio.to_thread(save_outcome, settings, str(attempt_id), "failed")
             raise
         language = context["preferredLanguage"]
         destination = context["phoneNumber"]
+        await asyncio.to_thread(call_event, settings, attempt_id, "agent_started", "Agent loaded backend context",
+                                room=ctx.room.name, jobId=ctx.job.id)
 
     session: AgentSession = AgentSession(
         llm=google.realtime.RealtimeModel(
@@ -126,6 +132,7 @@ async def entrypoint(ctx: JobContext) -> None:
             return
         try:
             await asyncio.to_thread(save_transcript, settings, str(attempt_id), text)
+            await asyncio.to_thread(call_event, settings, attempt_id, "transcript_saved", "Original transcript saved")
             logger.info("Transcript saved for call attempt %s", attempt_id)
         except Exception:
             logger.exception("Could not save transcript for call attempt %s", attempt_id)
@@ -194,6 +201,8 @@ async def entrypoint(ctx: JobContext) -> None:
     session.room_io.set_participant(PARTICIPANT_IDENTITY)
 
     try:
+        await asyncio.to_thread(call_event, settings, attempt_id, "dialing", "Creating SIP participant",
+                                room=ctx.room.name, jobId=ctx.job.id)
         await ctx.api.sip.create_sip_participant(
             api.CreateSIPParticipantRequest(
                 room_name=ctx.room.name,
@@ -215,6 +224,10 @@ async def entrypoint(ctx: JobContext) -> None:
     except api.TwirpError as e:
         # Covers rejected calls and calls that ring out without an answer.
         logger.warning(f"call did not connect: {e.message}")
+        await asyncio.to_thread(call_event, settings, attempt_id, "failure", e.message,
+                                code=(e.metadata or {}).get("sip_status_code") or e.code,
+                                room=ctx.room.name, jobId=ctx.job.id,
+                                sipCallId=(e.metadata or {}).get("sip_call_id") or (e.metadata or {}).get("sip_call_id_full"))
         empty_outcome = failed_dial_status(e.metadata)
         if settings is not None:
             await asyncio.to_thread(save_outcome, settings, str(attempt_id), empty_outcome)
@@ -225,6 +238,8 @@ async def entrypoint(ctx: JobContext) -> None:
     callee = ctx.room.remote_participants.get(PARTICIPANT_IDENTITY)
     call_id = callee.attributes.get("sip.callIDFull") if callee else None
     logger.info("call answered", extra={"sip_call_id": call_id})
+    await asyncio.to_thread(call_event, settings, attempt_id, "connected", "Phone call answered",
+                            room=ctx.room.name, sipCallId=call_id)
 
     # The agent waits for the callee to say hello. To speak first, call session.generate_reply().
 

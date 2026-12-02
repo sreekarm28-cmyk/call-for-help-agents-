@@ -6,6 +6,7 @@ import json
 import re
 import secrets
 from pathlib import Path
+from urllib.error import URLError
 
 from dotenv import load_dotenv
 
@@ -13,6 +14,7 @@ from livekit import api
 from call_language import LANGUAGES
 from call_backend import claim_call, test_phone_number
 from transcript_store import transcript_settings
+from call_diagnostics import heartbeat, call_event
 
 load_dotenv(Path(__file__).resolve().parent / ".env.local")
 
@@ -77,12 +79,30 @@ async def main() -> None:
     if args.watch or args.call_attempt_id is not None:
         settings = transcript_settings()
         while True:
-            claimed = await asyncio.to_thread(claim_call, settings, args.call_attempt_id)
-            if claimed:
-                linked = {**metadata, "call_attempt_id": str(claimed["callAttemptId"])}
-                await dispatch(linked)
-            elif not args.watch:
-                print("The call is unavailable, or another test call is still active.")
+            try:
+                await asyncio.to_thread(heartbeat, settings)
+                claimed = await asyncio.to_thread(claim_call, settings, args.call_attempt_id)
+                if claimed:
+                    linked = {**metadata, "call_attempt_id": str(claimed["callAttemptId"])}
+                    await dispatch(linked)
+                elif not args.watch:
+                    print("The call is unavailable, or another test call is still active.")
+            except Exception as error:
+                detail = f"Dispatcher stopped: {type(error).__name__}"
+                if hasattr(error, "code"):
+                    detail += f" (HTTP {error.code})"
+                try:
+                    await asyncio.to_thread(heartbeat, settings, "error", detail, not args.watch)
+                except Exception:
+                    pass
+                # Keep the long-running watcher alive through a brief API/Docker restart.
+                # Only transport failures are retried; dispatch failures still stop so
+                # an unknown dispatch is never silently duplicated.
+                if args.watch and isinstance(error, (ConnectionError, TimeoutError, URLError)):
+                    print(f"Backend temporarily unavailable ({type(error).__name__}); retrying in 5 seconds.")
+                    await asyncio.sleep(5)
+                    continue
+                raise
             if not args.watch:
                 return
             await asyncio.sleep(2)
@@ -102,9 +122,16 @@ async def dispatch(metadata: dict[str, object]) -> None:
                 metadata=json.dumps(metadata),
             )
         )
+    except Exception:
+        await asyncio.to_thread(call_event, transcript_settings(), metadata.get("call_attempt_id"),
+                                "failure", "LiveKit dispatch outcome is unknown; inspect LiveKit before retrying.",
+                                code="dispatch_unknown")
+        raise
     finally:
         await lkapi.aclose()
     print(f"Dispatched {result.id} to room {result.room}. All calls use TEST_PHONE_NUMBER.")
+    await asyncio.to_thread(call_event, transcript_settings(), metadata.get("call_attempt_id"),
+                            "dispatched", "LiveKit accepted the dispatch", room=result.room, dispatchId=result.id)
 
 
 if __name__ == "__main__":

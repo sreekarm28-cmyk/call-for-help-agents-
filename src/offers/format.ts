@@ -11,9 +11,10 @@ export function offerState(offer: Offer) {
   if (offer.extractionStatus === 'pending') return { icon: '◷', label: 'Reviewing call', note: 'The call details are being reviewed.' };
   if (offer.callStatus === 'rejected') return { icon: '!', label: 'Call rejected', note: 'The phone call was rejected. This does not tell us whether the provider accepts the job.' };
   if (offer.selectable) return { icon: '✓', label: 'Ready to book', note: '' };
-  if (offer.providerResponse === 'declined') return { icon: '×', label: 'Provider declined', note: 'You can ask the provider again if you wish.' };
+  if (offer.providerResponse === 'declined' || offer.callStatus === 'declined') return { icon: '×', label: 'Provider declined', note: 'You can ask the provider again if you wish.' };
   if (offer.extractionStatus === 'failed') return { icon: '!', label: 'Review failed', note: 'Call details could not be extracted. You can request another call.' };
-  if (offer.callStatus === 'failed' || offer.callStatus === 'no_answer') return { icon: '!', label: 'Call not completed', note: 'No confirmed offer was collected.' };
+  if (offer.callStatus === 'failed') return { icon: '!', label: 'Call failed — no offer collected', note: 'The call did not complete. No price or visit time was confirmed.' };
+  if (offer.callStatus === 'no_answer') return { icon: '!', label: 'No answer', note: 'No offer was collected because the provider did not answer.' };
   if (offer.visitAt && Date.parse(offer.visitAt) <= Date.now()) return { icon: '◷', label: 'Visit time passed', note: 'Call again to ask for a new visit time.' };
   const missing = [offer.visitFee == null && 'visit fee', !offer.visitDate && 'visit date', !offer.visitTime && 'exact visit time'].filter(Boolean);
   return { icon: '!', label: 'Answer was not clear', note: missing.length

@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import { canCallProvider } from '../call-limits.js';
+import { canCallProvider, canContactRequestProvider } from '../call-limits.js';
 import { advanceBookingConfirmation } from '../bookings/booking-confirmation.js';
 
 export const requestedShortlistDeadline = `
@@ -18,6 +18,7 @@ export async function queueNextProvider(client: PoolClient, requestId: string) {
      WHERE p.request_id = $1 AND r.collect_offers
        AND NOT EXISTS (SELECT 1 FROM request_provider_choices WHERE request_id=r.id)
        AND ${canCallProvider('p.google_place_id')}
+       AND ${canContactRequestProvider('p.google_place_id')}
        AND p.expires_at > clock_timestamp()
        AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.request_id = $1
          AND b.status IN ('awaiting_provider_confirmation', 'confirmed'))

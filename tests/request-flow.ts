@@ -30,13 +30,18 @@ export async function testRequestFlow(context: FlowContext) {
     contactName: 'Test User', contactPhone: '+91 99999 00000', preferredDate,
     preferredTimeWindow: 'any', maxVisitFee: null, bookingPermission: 'approval',
   };
-  for (const address of ['Unknown test address', 'Ambiguous test address']) {
+  for (const address of ['Unknown test address']) {
     const result = await post('/api/service-requests', {
       ...validRequest, serviceAddress: address, rememberDetails: true,
     }, cookie, randomUUID());
     assert.equal(result.status, 422);
     assert.equal((await result.json()).errorCode, 'address_unresolved');
   }
+  const choicesResponse=await post('/api/service-location',{serviceAddress:'Ambiguous test address'},cookie);
+  assert.equal(choicesResponse.status,200);
+  const choices=await choicesResponse.json();assert.equal(choices.candidates.length,2);
+  const unselected=await post('/api/service-requests',{...validRequest,serviceAddress:'Ambiguous test address',locationProof:choices.proof,locationConfirmed:true},cookie,randomUUID());
+  assert.equal(unselected.status,409);await unselected.text();
   const structuredAddress = { addressDoor: 'Flat 12, Test Building', addressStreet: 'Test street', addressAreaCity: 'Bengaluru', addressPinCode: '560038' };
   const mismatched = await post('/api/service-requests', {
     ...validRequest, ...structuredAddress, addressPinCode: '560039', rememberDetails: true,
@@ -83,7 +88,9 @@ export async function testRequestFlow(context: FlowContext) {
     assert.equal(location.preferred_language, scenario.address === 'Test street, Bengaluru 560038' ? 'kn' : 'te');
     if (scenario.address === 'Legacy test address') {
       await database.query(
-        `UPDATE "${schema}".service_requests SET latitude = NULL, longitude = NULL WHERE id = $1`,
+        `UPDATE "${schema}".service_requests SET latitude = NULL, longitude = NULL,
+         address_latitude = NULL, address_longitude = NULL, pin_latitude = NULL, pin_longitude = NULL,
+         location_source = NULL, location_distance_metres = NULL WHERE id = $1`,
         [submitted.requestId],
       );
     }

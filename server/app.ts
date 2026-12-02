@@ -19,7 +19,20 @@ declare module 'express-session' {
 
 export function createApp(pool: Pool) {
   const app = express();
+  // Only enable when the API is behind the configured number of trusted proxies.
+  const proxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
+  if (!Number.isInteger(proxyHops) || proxyHops < 0 || proxyHops > 5) {
+    throw new Error('TRUST_PROXY_HOPS must be an integer between 0 and 5.');
+  }
+  if (proxyHops) app.set('trust proxy', proxyHops);
+  if (process.env.SESSION_COOKIE_SECURE !== undefined &&
+      !['true', 'false'].includes(process.env.SESSION_COOKIE_SECURE)) {
+    throw new Error('SESSION_COOKIE_SECURE must be true or false.');
+  }
   const PgSessionStore = connectPgSimple(session);
+  if (process.env.NODE_ENV === 'production' && !process.env.SESSION_SECRET?.trim()) {
+    throw new Error('SESSION_SECRET is required in production.');
+  }
   const sessionSecret = process.env.SESSION_SECRET ?? randomBytes(32).toString('hex');
   registerCallTranscriptRoute(app, pool);
   app.use(express.json({ limit: '100kb' }));
@@ -35,7 +48,9 @@ export function createApp(pool: Pool) {
     cookie: {
       httpOnly: true,
       sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
+      secure: process.env.SESSION_COOKIE_SECURE === undefined
+        ? process.env.NODE_ENV === 'production'
+        : process.env.SESSION_COOKIE_SECURE === 'true',
       maxAge: 7 * 24 * 60 * 60 * 1000,
     },
   }));

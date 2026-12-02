@@ -30,6 +30,24 @@ function normalizeService(value: string) {
   return value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
+function serviceFitScore(
+  provider: Provider,
+  requestedTrade: string,
+  customService: boolean,
+) {
+  const name = normalizeService(provider.name ?? '');
+  const primaryType = normalizeService(provider.primaryType ?? '');
+  const hasTradeType = [provider.primaryType ?? '', ...provider.types]
+    .some(type => normalizeService(type) === requestedTrade);
+  const nameMentionsTrade = name.includes(requestedTrade);
+  if (primaryType === requestedTrade && nameMentionsTrade) return 100;
+  if (primaryType === requestedTrade) return 80;
+  if (!hasTradeType) return customService && nameMentionsTrade ? 65 : 0;
+  if (name.includes('service centre') || name.includes('service center') || name.includes('services')) return 65;
+  if (['hardware store', 'electricals', 'electronics store'].includes(primaryType)) return 25;
+  return 40;
+}
+
 function getDistanceMeters(center: Coordinates, location: Coordinates | null) {
   if (!location) return null;
   const radians = Math.PI / 180;
@@ -55,7 +73,12 @@ function evaluateProviders(
       || (customService && requestedTrade !== '' && ` ${name} `.includes(` ${requestedTrade} `));
     const serviceMatch: ProviderCandidate['serviceMatch'] =
       matchesService ? 'match' : 'unclear';
-    return { ...provider, serviceMatch, distanceMeters: getDistanceMeters(center, provider.location) };
+    return {
+      ...provider,
+      serviceMatch,
+      serviceFitScore: serviceFitScore(provider, requestedTrade, customService),
+      distanceMeters: getDistanceMeters(center, provider.location),
+    };
   });
   const inRadius = candidates.filter(
     ({ distanceMeters }) => distanceMeters !== null && distanceMeters <= radiusMeters,

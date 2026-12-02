@@ -25,12 +25,14 @@ export function registerDashboardRoutes(app: Express, pool: Pool) {
          sr.booking_permission,
          sr.max_visit_fee,
          sr.created_at,
+         EXISTS (SELECT 1 FROM call_attempts c WHERE c.request_id = sr.id) AS "hasCallAttempts",
          (
            SELECT CASE
              WHEN bool_or(e.extraction_status = 'pending') THEN 'pending'
              WHEN bool_or(c.status = 'calling') THEN 'calling'
              WHEN bool_or(e.extraction_status = 'completed') THEN 'completed'
              WHEN bool_or(e.extraction_status = 'failed') THEN 'failed'
+           WHEN bool_or(c.status IN ('failed', 'no_answer', 'rejected')) THEN 'failed'
            END
            FROM call_attempts c LEFT JOIN call_extractions e ON e.call_attempt_id = c.id
            WHERE c.request_id = sr.id

@@ -14,8 +14,8 @@ async function processTranscript() {
     [maxAttempts],
   );
   const { rows: [job] } = await pool.query<{
-    call_attempt_id: string; attempt_count: number; transcript: string; called_at: Date; request_id: string;
-    confirmation_booking_id: string | null;
+    call_attempt_id: string; attempt_count: number; transcript: string; request_id: string;
+    confirmation_booking_id: string | null; called_at: Date;
   }>(
     `WITH next AS (
        SELECT call_attempt_id FROM call_extractions WHERE extraction_status = 'pending'
@@ -28,7 +28,7 @@ async function processTranscript() {
      FROM next JOIN call_attempts c ON c.id = next.call_attempt_id
      WHERE e.call_attempt_id = next.call_attempt_id
      RETURNING e.call_attempt_id, e.attempt_count, c.transcript, c.request_id, c.confirmation_booking_id,
-               COALESCE(c.started_at, c.ended_at, e.created_at) AS called_at`,
+               COALESCE(c.started_at, e.created_at) AS called_at`,
     [maxAttempts],
   );
   if (!job) return;

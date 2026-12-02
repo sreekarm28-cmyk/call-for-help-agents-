@@ -23,6 +23,7 @@ type Request = {
   providerSearch: { status: string; providerCount: number | null; errorCode: string | null } | null;
   callDetailsStatus: 'pending' | 'calling' | 'completed' | 'failed' | null;
   callWorkRemaining: boolean;
+  hasCallAttempts: boolean;
 };
 const searchPending = (request: Request) =>
   request.providerSearch?.status === 'pending' || request.providerSearch?.status === 'running';
@@ -304,7 +305,7 @@ export function Workspace({ email, onSignOut, children }: {
                     request.callDetailsStatus === 'pending' ? 'Pending · Reviewing call details' :
                     request.callDetailsStatus === 'calling' ? 'Calling a provider' :
                     request.callDetailsStatus === 'completed' ? 'Call details ready' :
-                    request.callDetailsStatus === 'failed' ? 'Could not review the call' : providerSearchMessage(request)}
+                    request.callDetailsStatus === 'failed' ? 'Could not collect call details' : providerSearchMessage(request)}
                 </p>
                 <div className="workspace-booking-meta">
                   <div><span>{booking ? 'Scheduled visit' : 'Requested visit'}</span>
@@ -320,12 +321,12 @@ export function Workspace({ email, onSignOut, children }: {
                       <div><dt>Backup <span>Optional</span></dt><dd><span>No backup selected</span><small>Choose a different eligible provider.</small></dd></div>
                     </dl>
                   </div>}
-                {(booking || request.callDetailsStatus != null || searched.includes(request) && request.providerSearch?.providerCount !== 0) &&
+                {(booking || request.hasCallAttempts || request.callDetailsStatus != null || searched.includes(request) && request.providerSearch?.providerCount !== 0) &&
                   <div className="workspace-card-action">
                     {searched.includes(request) && request.providerSearch?.providerCount !== 0 &&
                       <RequestProviders requestId={request.id} description={request.description}
                         providerCount={request.providerSearch?.providerCount ?? null} />}
-                    {(booking || request.callDetailsStatus != null) &&
+                    {(booking || request.hasCallAttempts || request.callDetailsStatus != null) &&
                       <ProviderOffers requestId={request.id} description={request.description} onSelection={() => setRefresh((value) => value + 1)} />}
                   </div>}
               </article>;

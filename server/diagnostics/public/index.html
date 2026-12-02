@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Helpfully · Developer diagnostics</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<body><main>
+<header><div><span class="eyebrow">HELPFULLY / DEVELOPER TOOLS</span><h1>Call pipeline</h1><p>Live service readiness and saved call evidence. No call controls.</p></div>
+<div class="refresh"><button id="refresh" type="button">Refresh now</button><p id="updated">Connecting…</p></div></header>
+<div id="error" role="alert" hidden></div>
+<section id="services" class="services" aria-label="Service status"></section>
+<section class="panel"><div class="heading"><div><h2>Requests and calls</h2><p id="configuration"></p></div>
+<label>Request <select id="request"><option value="">All recent requests</option></select></label></div>
+<p id="request-summary"></p><div class="table-wrap"><table><thead><tr><th>Attempt</th><th>Request</th><th>Purpose</th><th>Call status</th><th>Transcript / extraction</th><th>Last error</th></tr></thead><tbody id="calls"></tbody></table></div>
+<p id="empty" hidden>No call attempts yet. Submit a request in the main application.</p></section>
+<section class="panel"><div class="heading"><div><h2 id="detail-title">Attempt timeline</h2><p>Select an attempt above. Timestamps use your browser's local timezone.</p></div></div>
+<ol id="timeline"><li>Select a call to inspect its progress.</li></ol><pre id="refs"></pre></section>
+<footer>Developer-only view · refreshes every 3 seconds · stale heartbeats after 30 seconds · credentials, customer addresses, and conversation text are not displayed.</footer>
+</main></body></html>

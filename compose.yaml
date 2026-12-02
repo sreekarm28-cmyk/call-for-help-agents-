@@ -1,0 +1,156 @@
+name: helpfully-local
+
+x-node: &node
+  image: helpfully-node:local
+  build:
+    context: .
+    dockerfile: deploy/node.Dockerfile
+  init: true
+
+x-app-env: &app-env
+  NODE_ENV: production
+  DATABASE_URL: postgresql://helpfully:${DOCKER_DB_PASSWORD:?Set DOCKER_DB_PASSWORD in deploy/.env}@db:5432/helpfully
+  API_HOST: 0.0.0.0
+  API_PORT: "3001"
+  SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in deploy/.env}
+  SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+  TRUST_PROXY_HOPS: "1"
+  CALL_TRANSCRIPT_TOKEN: ${CALL_TRANSCRIPT_TOKEN:?Set CALL_TRANSCRIPT_TOKEN in deploy/.env}
+  TEST_CALLS_ENABLED: ${DOCKER_TEST_CALLS_ENABLED:-false}
+  TEST_PHONE_NUMBER: ${TEST_PHONE_NUMBER:-}
+  GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+  GOOGLE_GEOCODING_API_KEY: ${GOOGLE_GEOCODING_API_KEY:-}
+  GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+  LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+  LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+  LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
+
+x-voice: &voice
+  image: helpfully-voice:local
+  build:
+    context: .
+    dockerfile: deploy/python.Dockerfile
+  profiles: [voice]
+  init: true
+  restart: "no"
+  environment:
+    GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+    LIVEKIT_URL: ${LIVEKIT_URL:-}
+    LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+    LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+    SIP_OUTBOUND_TRUNK_ID: ${SIP_OUTBOUND_TRUNK_ID:-}
+    VOBIZ_OUTBOUND_NUMBER: ${VOBIZ_OUTBOUND_NUMBER:-}
+    TEST_PHONE_NUMBER: ${TEST_PHONE_NUMBER:-}
+    CALL_TRANSCRIPT_TOKEN: ${CALL_TRANSCRIPT_TOKEN:?Set CALL_TRANSCRIPT_TOKEN in deploy/.env}
+    CALL_TRANSCRIPT_API_URL: http://api:3001
+
+services:
+  db:
+    image: postgres:18-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: helpfully
+      POSTGRES_PASSWORD: ${DOCKER_DB_PASSWORD:?Set DOCKER_DB_PASSWORD in deploy/.env}
+      POSTGRES_DB: helpfully
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  migrate:
+    <<: *node
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://helpfully:${DOCKER_DB_PASSWORD:?Set DOCKER_DB_PASSWORD in deploy/.env}@db:5432/helpfully
+    command: [node, node_modules/node-pg-migrate/bin/node-pg-migrate.js, up, --migrations-dir, database/migrations]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *node
+    restart: unless-stopped
+    environment: *app-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  worker:
+    <<: *node
+    restart: unless-stopped
+    environment: *app-env
+    command: [node, --import, tsx, server/scheduler/worker.ts]
+    stop_grace_period: 150s
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/ui.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, --spider, -q, http://127.0.0.1:8080/]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  voice-agent:
+    <<: *voice
+    stop_grace_period: 10m
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8081/', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    depends_on:
+      api:
+        condition: service_healthy
+
+  dispatcher:
+    <<: *voice
+    restart: unless-stopped
+    command: [python, make_call.py, --watch]
+    depends_on:
+      api:
+        condition: service_healthy
+      voice-agent:
+        condition: service_healthy
+
+  diagnostics:
+    <<: *node
+    profiles: [diagnostics]
+    restart: unless-stopped
+    command: [node, --import, tsx, server/diagnostics/server.ts]
+    ports:
+      - "127.0.0.1:${DIAGNOSTICS_WEB_PORT:-8082}:3002"
+    environment:
+      DATABASE_URL: postgresql://helpfully:${DOCKER_DB_PASSWORD:?Set DOCKER_DB_PASSWORD in deploy/.env}@db:5432/helpfully
+      DIAGNOSTICS_HOST: 0.0.0.0
+      DIAGNOSTICS_USER: ${DIAGNOSTICS_USER:-developer}
+      DIAGNOSTICS_PASSWORD: ${DIAGNOSTICS_PASSWORD:-}
+      DIAGNOSTICS_API_URL: http://api:3001/api/health
+      DIAGNOSTICS_VOICE_URL: http://voice-agent:8081/
+      TEST_CALLS_ENABLED: ${DOCKER_TEST_CALLS_ENABLED:-false}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  postgres_data:
